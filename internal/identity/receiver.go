@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
 
@@ -141,7 +140,7 @@ func (rc *Receiver) HandlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	addrs, err := rc.hostAddresses(ctx)
+	addrs, err := HostAddresses(ctx, rc.Run)
 	if err != nil {
 		log.Printf("identity: cannot list host addresses: %v", err)
 		writeJSON(w, http.StatusInternalServerError, errBody("apply failed"))
@@ -169,23 +168,6 @@ func (rc *Receiver) HandlePush(w http.ResponseWriter, r *http.Request) {
 	log.Printf("identity: applied a pushed identity (iat %d)%s", v.Iat, suffix)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (rc *Receiver) hostAddresses(ctx context.Context) (map[string]bool, error) {
-	res, err := rc.Run.Run(ctx, hostverb.HostAddrs())
-	if err != nil {
-		return nil, err
-	}
-	if err := res.Err(); err != nil {
-		return nil, err
-	}
-	out := map[string]bool{}
-	for _, l := range strings.Split(res.Stdout, "\n") {
-		if a, _, _ := strings.Cut(strings.TrimSpace(l), "/"); a != "" {
-			out[a] = true
-		}
-	}
-	return out, nil
 }
 
 // apply-identity.sh prints identity-changed when the domain identity moved, and

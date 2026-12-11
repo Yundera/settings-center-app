@@ -41,6 +41,13 @@
       what: () => m.feature_updates_what(),
       cost: () => m.feature_updates_cost(),
     },
+    {
+      id: 'provider-migration',
+      title: () => m.feature_migration_title(),
+      what: () => m.feature_migration_what(),
+      cost: () => m.feature_migration_cost(),
+      confirm: { question: () => m.feature_migration_confirm(), warning: () => m.feature_migration_warning() },
+    },
   ]
 
   const fixed = [

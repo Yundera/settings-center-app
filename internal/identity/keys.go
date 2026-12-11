@@ -134,3 +134,7 @@ func (l *Limiter) Allow() bool {
 	l.count++
 	return l.count <= l.max
 }
+
+// PutKey adds a one-time key under kid. For other packages' tests (the
+// migration order receiver shares this store); production keys come from Issue.
+func (s *KeyStore) PutKey(kid string, priv *ecdh.PrivateKey) { s.put(kid, priv) }

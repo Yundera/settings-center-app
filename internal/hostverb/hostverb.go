@@ -119,10 +119,13 @@ var FeatureScripts = map[string]string{
 	"yundera-login":    "feature-yundera-login.sh",
 	"support-key":      "feature-support-key.sh",
 	"platform-updates": "feature-platform-updates.sh",
+	// Opt-out: on = PROVIDER_MIGRATION=auto (a signed Yundera migration order runs
+	// without the owner), off = approve (it waits for Start on the Migration page).
+	"provider-migration": "feature-provider-migration.sh",
 }
 
 // FeatureIDs is the display order.
-var FeatureIDs = []string{"yundera-login", "support-key", "platform-updates"}
+var FeatureIDs = []string{"yundera-login", "support-key", "platform-updates", "provider-migration"}
 
 func Feature(p Paths, id, action string) (hostrun.Spec, error) {
 	if err := p.check(); err != nil {
@@ -451,4 +454,41 @@ func BenchNetDown() hostrun.Spec {
 func BenchNetUp() hostrun.Spec {
 	cmd := fmt.Sprintf(`head -c %d /dev/urandom | curl -fsS -o /dev/null -w '%%{time_total} %%{speed_upload}' --max-time 60 -X POST --data-binary @- -H 'Content-Type: application/octet-stream' '%s/__up'`, BenchNetBytes, BenchNetTarget)
 	return hostrun.Spec{Name: "bench-net-up", Argv: []string{"sh", "-c", cmd}, Timeout: 75 * time.Second}
+}
+
+// MigrationOrderActions are the tools/migration-order.sh verbs this app may run.
+// store takes the verified order as JSON on stdin; start takes who started it.
+var MigrationOrderActions = map[string]time.Duration{
+	"key":       time.Minute,
+	"status":    30 * time.Second,
+	"store":     30 * time.Second,
+	"preflight": 3 * time.Minute,
+	"start":     2 * time.Minute,
+	"cancel":    2 * time.Minute,
+}
+
+// MigrationOrder runs tools/migration-order.sh. The order itself goes on stdin
+// (store only), already verified and shape-checked by internal/migration; by is
+// "owner" or "auto" for start and must be empty otherwise.
+func MigrationOrder(p Paths, action, by string, stdin []byte) (hostrun.Spec, error) {
+	if err := p.check(); err != nil {
+		return hostrun.Spec{}, err
+	}
+	timeout, ok := MigrationOrderActions[action]
+	if !ok {
+		return hostrun.Spec{}, fmt.Errorf("unknown migration-order action %q", action)
+	}
+	argv := []string{"bash", p.tool("migration-order.sh"), action}
+	switch {
+	case action == "start" && (by == "owner" || by == "auto"):
+		argv = append(argv, "--by", by)
+	case by != "":
+		return hostrun.Spec{}, fmt.Errorf("migration-order %s: unexpected --by %q", action, by)
+	case action == "start":
+		return hostrun.Spec{}, errors.New("migration-order start needs --by owner or auto")
+	}
+	if (action == "store") != (len(stdin) > 0) {
+		return hostrun.Spec{}, fmt.Errorf("migration-order %s: stdin is for store only", action)
+	}
+	return hostrun.Spec{Name: "migration-order-" + action, Argv: argv, Stdin: stdin, Timeout: timeout}, nil
 }

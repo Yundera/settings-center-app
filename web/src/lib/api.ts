@@ -141,7 +141,7 @@ export interface UpdateChannel {
   channel: ChannelId
 }
 
-export type FeatureId = 'yundera-login' | 'support-key' | 'platform-updates'
+export type FeatureId = 'yundera-login' | 'support-key' | 'platform-updates' | 'provider-migration'
 
 export interface Feature {
   id: FeatureId
@@ -194,4 +194,46 @@ export interface Support {
   username: string
   fingerprint: string
   comment: string
+}
+
+export type MigrationReason = 'plan-change' | 'host-retirement' | 'os-phase-out' | 'owner-request'
+export type MigrationState = 'started' | 'scheduled' | 'awaiting-approval' | 'cancelled' | 'none'
+
+/** A migration order Yundera sent this box (GET /api/migration). Times are Unix seconds. */
+export interface MigrationOrder {
+  jti: string
+  reason: MigrationReason
+  target: string
+  targetHostKey: string
+  notBefore: number
+  deadline: number
+  state: 'pending' | 'started' | 'cancelled'
+  receivedAt: number
+  startedAt?: number
+  startedBy?: 'owner' | 'auto'
+}
+
+/** The mesh migrate.sh status.json. */
+export interface MigrationRun {
+  phase: string
+  startedAt: string | null
+  finishedAt: string | null
+  steps: { key: string; label: string; status: string; message: string | null }[]
+  copy: { percent: number; rate: string | null; eta: string | null }
+  error: string | null
+}
+
+export interface MigrationView {
+  mode: 'auto' | 'approve'
+  running: boolean
+  state: MigrationState
+  order: MigrationOrder | null
+  run: MigrationRun | null
+  fingerprint?: string
+}
+
+export interface PreflightCheck {
+  name: string
+  status: 'ok' | 'warn' | 'fail' | string
+  message?: string
 }

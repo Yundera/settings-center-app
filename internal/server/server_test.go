@@ -70,13 +70,17 @@ func fixture(t *testing.T) (*Server, http.Handler, *fakeHost, *fakeMail) {
 		FeedbackToken: "fb-token", OnboardingCheckToken: "ob-token",
 	}
 	host := &fakeHost{fail: map[string]string{}, reply: map[string]string{
-		"feature-yundera-login":    `{"id":"yundera-login","enabled":true}`,
-		"feature-support-key":      `{"id":"support-key","enabled":true}`,
-		"feature-platform-updates": `{"id":"platform-updates","enabled":true}`,
-		"onboarding-status":        `{"claimed":true,"completed":true,"username":"alice"}`,
-		"backup-status":            `{"enabled":true,"state":"ready","engine":"kopia","spaceId":"s1"}`,
-		"env-set":                  "",
-		"ensure-nightly":           "",
+		"feature-yundera-login":      `{"id":"yundera-login","enabled":true}`,
+		"feature-support-key":        `{"id":"support-key","enabled":true}`,
+		"feature-platform-updates":   `{"id":"platform-updates","enabled":true}`,
+		"feature-provider-migration": `{"id":"provider-migration","enabled":true}`,
+		"migration-order-key":        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISourceSourceSourceSourceSourceSourceKey mesh-migrate@box\n",
+		"migration-order-status":     `{"mode":"approve","running":false,"order":{"jti":"order-1234","kind":"start","reason":"host-retirement","target":"migration@203.0.113.9","targetHostKey":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl","notBefore":0,"deadline":0,"exp":0,"state":"pending","receivedAt":1},"run":null}`,
+		"migration-order-start":      `{"state":"started"}`,
+		"onboarding-status":          `{"claimed":true,"completed":true,"username":"alice"}`,
+		"backup-status":              `{"enabled":true,"state":"ready","engine":"kopia","spaceId":"s1"}`,
+		"env-set":                    "",
+		"ensure-nightly":             "",
 	}}
 	m := &fakeMail{}
 	s := newServer(cfg, Options{Runner: host, Mailer: m})
@@ -115,6 +119,7 @@ var adminRoutes = []struct{ method, path string }{
 	{"POST", "/api/onboarding/claim"}, {"POST", "/api/onboarding/complete"}, {"POST", "/api/onboarding/reset"},
 	{"POST", "/api/onboarding/skip"}, {"POST", "/api/backup"}, {"GET", "/api/backup/job"},
 	{"GET", "/api/support"}, {"POST", "/api/support"}, {"POST", "/api/support/report"}, {"POST", "/api/reboot"},
+	{"GET", "/api/migration"}, {"POST", "/api/migration/preflight"}, {"POST", "/api/migration/start"}, {"POST", "/api/migration/cancel"},
 }
 
 func TestAdminRoutesNeedAnAdmin(t *testing.T) {
@@ -180,6 +185,12 @@ func TestPublicRoutes(t *testing.T) {
 	}
 	if w := do(h, "POST", "/api/identity/push", `{"jwe":"x"}`, nil); w.Code != http.StatusBadRequest {
 		t.Fatalf("push garbage: %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `"capabilities":["migration-order"],"providerMigration":"auto"`) {
+		t.Fatalf("health capabilities = %s", w.Body)
+	}
+	if w := do(h, "POST", "/api/migration-order/push", `{"jwe":"x"}`, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("order push garbage: %d", w.Code)
 	}
 }
 
@@ -288,6 +299,7 @@ func TestPublicRoutesCoverGateAllowedPaths(t *testing.T) {
 	public := map[string]string{
 		"api/health": "/api/health", "api/perf": "/api/perf", "api/bench": "/api/bench/disk",
 		"api/identity": "/api/identity/key", "api/feedback": "/api/feedback/ingest",
+		"api/migration-order": "/api/migration-order/key",
 	}
 	for _, p := range strings.Split(m[0][1], ",") {
 		p = strings.TrimSpace(p)
@@ -564,5 +576,24 @@ func TestBackupAction(t *testing.T) {
 	// status stays synchronous.
 	if w := do(h, "POST", "/api/backup", `{"action":"status"}`, admin); w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"ready"`) || strings.Contains(w.Body.String(), "s1") {
 		t.Fatalf("status: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestMigrationPage(t *testing.T) {
+	_, h, host, _ := fixture(t)
+	admin := map[string]string{auth.HeaderAssertion: mint(t, []string{"admins"}, "oidc"), CSRFHeader: "1"}
+	w := do(h, "GET", "/api/migration", "", admin)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"awaiting-approval"`) ||
+		!strings.Contains(w.Body.String(), `"fingerprint":"SHA256:`) || !strings.Contains(w.Body.String(), `"log":`) {
+		t.Fatalf("GET: %d %s", w.Code, w.Body)
+	}
+	w = do(h, "POST", "/api/migration/start", "", admin)
+	starts := host.named("migration-order-start")
+	if w.Code != 200 || len(starts) != 1 || strings.Join(starts[0].Argv[2:], " ") != "start --by owner" {
+		t.Fatalf("start: %d %s %+v", w.Code, w.Body, starts)
+	}
+	w = do(h, "GET", "/api/migration-order/key", "", nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"publicKey":"ssh-ed25519 AAAA`) {
+		t.Fatalf("key: %d %s", w.Code, w.Body)
 	}
 }

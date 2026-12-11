@@ -125,3 +125,17 @@ func Issuer(trustIssuer, operatorAPI string) string {
 	}
 	return strings.TrimRight(operatorAPI, "/") + "/auth"
 }
+
+// Pin trusts pub as the issuer's key kid without discovery. For other
+// packages' tests; production keys come from the issuer's JWKS.
+func (t *Trust) Pin(issuer, kid string, pub *rsa.PublicKey) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	set := t.sets[issuer]
+	if set == nil {
+		set = &keySet{keys: map[string]*rsa.PublicKey{}}
+		t.sets[issuer] = set
+	}
+	set.keys[kid] = pub
+	set.fetchedAt = time.Now()
+}

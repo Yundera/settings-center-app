@@ -4,10 +4,11 @@
   import Features from './pages/Features.svelte'
   import Support from './pages/Support.svelte'
   import Tools from './pages/Tools.svelte'
+  import Migration from './pages/Migration.svelte'
   import Onboarding from './onboarding/Onboarding.svelte'
   import { readReturnTarget } from './onboarding/returnTarget'
   import Card from './lib/Card.svelte'
-  import { api, type Me, type OnboardingStatus } from './lib/api'
+  import { api, type Me, type OnboardingStatus, type MigrationView } from './lib/api'
   import { logout } from './lib/gate'
   import { errorText } from './lib/t'
   import { m } from './lib/paraglide/messages.js'
@@ -22,6 +23,8 @@
     { path: '/features', label: () => m.nav_features(), component: Features },
     { path: '/support', label: () => m.nav_support(), component: Support },
     { path: '/tools', label: () => m.nav_tools(), component: Tools },
+    // In the nav only while Yundera has sent a migration order (`hidden` below).
+    { path: '/migration', label: () => m.nav_migration(), component: Migration },
   ]
 
   // Every language this build ships, named in itself.
@@ -41,6 +44,7 @@
       if (v.user.role !== 'admin') return
       try {
         onboarding = await api.get<OnboardingStatus>('/api/onboarding/status')
+        api.get<MigrationView>('/api/migration').then((v) => (migration = v)).catch(() => {})
         // Maison sent a settled owner here: straight back.
         const back = readReturnTarget()
         if (!wantsOnboarding(onboarding) && back) location.replace(back)
@@ -55,6 +59,12 @@
   function wantsOnboarding(o: OnboardingStatus): boolean {
     return (o.slides ?? []).some((s) => s.state === 'pending') || (o.claimed && !o.completed)
   }
+  // A migration order waiting or under way: a banner on every page, and the
+  // Migration page in the nav. Read once per load; the page itself follows a run.
+  let migration = $state<MigrationView | null>(null)
+  const migrationLive = $derived(!!migration && ['scheduled', 'awaiting-approval', 'started'].includes(migration.state))
+  const hidden = (p: string) => p === '/migration' && !migrationLive && path !== '/migration'
+
   let dismissed = $state(false)
   const needsOnboarding = $derived(!dismissed && !!onboarding && wantsOnboarding(onboarding))
 
@@ -88,7 +98,7 @@
       <span>Yundera</span>
     </a>
     <nav aria-label={m.nav_label()}>
-      {#each pages as p (p.path)}
+      {#each pages.filter((p) => !hidden(p.path)) as p (p.path)}
         <a href={p.path} class:active={p.path === current.path} aria-current={p.path === current.path ? 'page' : undefined} onclick={(e) => go(e, p.path)}
           >{p.label()}</a
         >
@@ -116,6 +126,11 @@
       <div class="row"><a class="button" href={me.links.maison}>{m.open_my_apps()}</a></div>
     </Card>
   {:else if me && onboarding !== undefined}
+    {#if migrationLive && migration && current.path !== '/migration'}
+      <a class="migration-banner {migration.state}" href="/migration" onclick={(e) => go(e, '/migration')}>
+        {migration.state === 'awaiting-approval' ? m.migration_banner_awaiting() : migration.state === 'started' ? m.migration_banner_started() : m.migration_banner_scheduled()}
+      </a>
+    {/if}
     {#key current.path}
       <current.component {me} />
     {/key}
@@ -131,6 +146,20 @@
 {/if}
 
 <style>
+  .migration-banner {
+    display: block;
+    margin-bottom: 1rem;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-card);
+    background: var(--info-bg);
+    color: var(--info-fg);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .migration-banner.awaiting-approval {
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+  }
   .brandbar {
     height: 3px;
     background: var(--brand-gradient);

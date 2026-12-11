@@ -233,3 +233,31 @@ func TestBackupPasswordOnStdinOnly(t *testing.T) {
 		t.Errorf("16 runes refused: %v", err)
 	}
 }
+
+func TestMigrationOrder(t *testing.T) {
+	s, err := MigrationOrder(p, "start", "auto", nil)
+	if err != nil || strings.Join(s.Argv, " ") != "bash /DATA/AppData/yundera/template/scripts/tools/migration-order.sh start --by auto" {
+		t.Fatalf("start: %v %v", s.Argv, err)
+	}
+	s, err = MigrationOrder(p, "store", "", []byte(`{"jti":"a"}`))
+	if err != nil || string(s.Stdin) != `{"jti":"a"}` || len(s.Argv) != 3 {
+		t.Fatalf("store: %v %v", s, err)
+	}
+	for _, c := range []struct{ action, by, stdin string }{
+		{"start", "", ""},             // who started it is required
+		{"start", "root; reboot", ""}, // hostile --by
+		{"status", "owner", ""},       // --by only on start
+		{"store", "", ""},             // store without an order
+		{"status", "", "{}"},          // stdin only on store
+		{"run-due", "", ""},           // the nightly self-check's, not ours
+		{"clear", "", ""},
+		{"../../bin/sh", "", ""},
+	} {
+		if _, err := MigrationOrder(p, c.action, c.by, []byte(c.stdin)); err == nil {
+			t.Errorf("%+v accepted", c)
+		}
+	}
+	if _, err := MigrationOrder(Paths{Scripts: "/x;y", Root: "/r"}, "status", "", nil); err == nil {
+		t.Error("unsafe path accepted")
+	}
+}

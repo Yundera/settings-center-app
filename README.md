@@ -21,9 +21,10 @@ mesh-console and auth-console. It replaced a Next.js/react-admin app (1.x) in 2.
 |---|---|---|
 | **Overview** `/` | Domain, public IP, a verdict, five tiles (health check, updates, connection to Yundera, storage, support access), what needs attention, shortcuts | Restart the server |
 | **Health check** `/checkup` | The latest self-check step by step, failures with their output, the schedule, the raw log | Run now, change the schedule |
-| **Yundera features** `/features` | Yundera Login, the support key, platform updates — what each does and what turning it off costs; what cannot be switched off yet | Switch them (with lock-out guards); update channel; re-run onboarding |
+| **Yundera features** `/features` | Yundera Login, the support key, platform updates, automatic migrations — what each does and what turning it off costs; what cannot be switched off yet | Switch them (with lock-out guards); update channel; re-run onboarding |
 | **Support** `/support` | Whether Yundera support can sign in | Grant / revoke access; write to support with the log attached |
 | **All tools** `/tools` | What Maison, its backups, Kopia, auth-console, mesh-console and the Yundera dashboard are for, and when to go there | Links |
+| **Migration** `/migration` (in the nav only while an order is live; a banner on every page) | A migration order Yundera sent: why, the new machine and its key fingerprint, the deadline, the run step by step | Check the new machine from this box (`migrate.sh preflight`), start the move, stop a run |
 
 Page paths avoid the ones the AppShield gate answers itself (`/health`,
 `/login`, `/nhl-auth/*`, `/AppShield/*`, `/.well-known/*`): a page there never
@@ -58,16 +59,18 @@ browser ─► admin (AppShield gate) ─► admin-app :80
 
 | Route | Consumer | Notes |
 |---|---|---|
-| `GET /api/health` | pcs-orchestrator (`parseAdminHealth`, `pcs list-health-check`) | RAM snapshot, refreshed every 5 min |
+| `GET /api/health` | pcs-orchestrator (`parseAdminHealth`, `pcs list-health-check`) | RAM snapshot, refreshed every 5 min; plus `capabilities` (`["migration-order"]`) and `providerMigration` (`auto`/`approve`, read from `.pcs.env`) |
 | `GET /api/perf` | `pcs perf` / `list-perf` | host sample every 5 min |
 | `GET /api/bench/{disk,network}` | `pcs perf` | lazy, 10-min cooldown |
 | `GET /api/identity/key`, `POST /api/identity/push` | the orchestrator's identity push (`doc/identity-push.md`) | the bundle authenticates itself |
+| `GET /api/migration-order/key`, `POST /api/migration-order/push` | the orchestrator's migration order (pcs-orchestrator `doc/provider-migration.md`) | the key is this box's migration **public** key; the order is a JWE like the identity push (one-time key from `/api/identity/key`), typ `pcs-migration-order+jwt`, aud `pcs-migration-order`. Answers `{state, mode, jti}`, state `started` \| `scheduled` \| `awaiting-approval` \| `cancelled` \| `superseded` \| `none`; a re-pushed jti gets its current state. Whether it runs without the owner is the box's `PROVIDER_MIGRATION`, never the order's |
 | `GET/POST /api/feedback/ingest` | Maison's "Send feedback" | bearer `FEEDBACK_TOKEN` |
 | `GET /api/onboarding/check` | Maison, on every page load (its managed `onboarding` setting) | bearer `ONBOARDING_CHECK_TOKEN`; `{"show","url"}` from RAM; **not** in the gate's ALLOWED_PATHS |
 
 Their shapes are pinned by tests against responses captured from v1
 (`internal/*/testdata`), and the identity push against a JWE produced by the
-orchestrator's own code (`internal/identity/testdata/gen.mjs`).
+orchestrator's own code (`internal/identity/testdata/gen.mjs`), and the migration order likewise
+(`internal/migration/testdata/gen.mjs`).
 
 The image also has one command besides the server: `yundera-admin identity-fetch [--api URL]
 [--issuer URL]`. It asks the orchestrator's doorbell for this box's identity with a one-time key, checks

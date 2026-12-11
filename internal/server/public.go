@@ -18,10 +18,6 @@ import (
 // path except the identity push (which authenticates itself) and the feedback
 // sink (which has its own bearer): everything else serves RAM.
 
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.health.Snapshot())
-}
-
 func (s *Server) handlePerf(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.metrics.Perf())
 }

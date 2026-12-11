@@ -27,6 +27,7 @@ import (
 	"github.com/yundera/settings-center-app/internal/identity"
 	"github.com/yundera/settings-center-app/internal/mail"
 	"github.com/yundera/settings-center-app/internal/metrics"
+	"github.com/yundera/settings-center-app/internal/migration"
 	"github.com/yundera/settings-center-app/internal/onboarding"
 	"github.com/yundera/settings-center-app/internal/support"
 )
@@ -46,14 +47,15 @@ type Server struct {
 	gate  gatectl.Client
 	mail  mail.Sender
 
-	health   *health.Keeper
-	metrics  *metrics.Sampler
-	bench    *bench.Bench
-	identity *identity.Receiver
-	features features.Service
-	onboard  onboarding.Service
-	backup   backup.Service
-	support  *support.Service
+	health    *health.Keeper
+	metrics   *metrics.Sampler
+	bench     *bench.Bench
+	identity  *identity.Receiver
+	migration *migration.Service
+	features  features.Service
+	onboard   onboarding.Service
+	backup    backup.Service
+	support   *support.Service
 
 	// skips are the onboarding's "Skip for now" times; onb the slide state
 	// Maison's check reads (onboarding.go). now is swapped by tests.
@@ -118,6 +120,17 @@ func newServer(cfg config.Config, opt Options) *Server {
 		OperatorAPI:   cfg.OperatorAPI,
 		StateFile:     filepath.Join(cfg.DataDir, "identity-state.json"),
 	})
+	// Orders share the identity receiver's one-time keys (GET /api/identity/key) and trust.
+	s.migration = migration.New(&migration.Service{
+		Keys:          s.identity.Keys,
+		Trust:         s.identity.Trust,
+		Run:           s.run,
+		Paths:         s.paths,
+		IssuerSetting: func() string { return s.pcsEnv().Get("TRUST_ISSUER") },
+		OperatorAPI:   cfg.OperatorAPI,
+		ModeSetting:   func() string { return s.pcsEnv().Get("PROVIDER_MIGRATION") },
+		LogFile:       filepath.Join(cfg.DataDir, "migration-orders.json"),
+	})
 	return s
 }
 
@@ -141,7 +154,7 @@ func (s *Server) routes(uiFS fs.FS) http.Handler {
 	r.Use(middleware.RealIP, middleware.Recoverer, securityHeaders)
 
 	// Public: the gate's ALLOWED_PATHS (api/health, api/perf, api/bench,
-	// api/identity) plus api/feedback and api/onboarding/check, which Maison
+	// api/identity, api/migration-order) plus api/feedback and api/onboarding/check, which Maison
 	// reaches directly over pcs and which authenticate with their own bearer.
 	// Keep this list a SUPERSET of ALLOWED_PATHS (server_test.go checks it
 	// against template-root); the check is deliberately NOT in ALLOWED_PATHS.
@@ -151,6 +164,8 @@ func (s *Server) routes(uiFS fs.FS) http.Handler {
 	r.Get("/api/bench/network", s.handleBenchNetwork)
 	r.HandleFunc("/api/identity/key", s.identity.HandleKey)
 	r.HandleFunc("/api/identity/push", s.identity.HandlePush)
+	r.HandleFunc("/api/migration-order/key", s.migration.HandleKey)
+	r.HandleFunc("/api/migration-order/push", s.migration.HandlePush)
 	r.HandleFunc("/api/feedback/ingest", s.handleFeedback)
 	r.Get("/api/onboarding/check", s.handleOnboardingCheck)
 
@@ -182,6 +197,10 @@ func (s *Server) routes(uiFS fs.FS) http.Handler {
 			a.Get("/support", s.handleSupportGet)
 			a.Post("/support", s.handleSupportSet)
 			a.Post("/support/report", s.handleSupportReport)
+			a.Get("/migration", s.handleMigrationGet)
+			a.Post("/migration/preflight", s.handleMigrationPreflight)
+			a.Post("/migration/start", s.handleMigrationStart)
+			a.Post("/migration/cancel", s.handleMigrationCancel)
 			a.Post("/reboot", s.handleReboot)
 		})
 		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
