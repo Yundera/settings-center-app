@@ -130,6 +130,7 @@ func newServer(cfg config.Config, opt Options) *Server {
 		OperatorAPI:   cfg.OperatorAPI,
 		ModeSetting:   func() string { return s.pcsEnv().Get("PROVIDER_MIGRATION") },
 		LogFile:       filepath.Join(cfg.DataDir, "migration-orders.json"),
+		GrantFile:     filepath.Join(cfg.DataDir, "migration-grants.json"),
 	})
 	return s
 }
@@ -166,6 +167,9 @@ func (s *Server) routes(uiFS fs.FS) http.Handler {
 	r.HandleFunc("/api/identity/push", s.identity.HandlePush)
 	r.HandleFunc("/api/migration-order/key", s.migration.HandleKey)
 	r.HandleFunc("/api/migration-order/push", s.migration.HandlePush)
+	r.HandleFunc("/api/migration-order/grant/{rid}", func(w http.ResponseWriter, r *http.Request) {
+		s.migration.HandleGrantState(w, r, chi.URLParam(r, "rid"))
+	})
 	r.HandleFunc("/api/feedback/ingest", s.handleFeedback)
 	r.Get("/api/onboarding/check", s.handleOnboardingCheck)
 
@@ -201,6 +205,9 @@ func (s *Server) routes(uiFS fs.FS) http.Handler {
 			a.Post("/migration/preflight", s.handleMigrationPreflight)
 			a.Post("/migration/start", s.handleMigrationStart)
 			a.Post("/migration/cancel", s.handleMigrationCancel)
+			a.Post("/migration/request", s.handleMigrationRequest)
+			a.Post("/migration/grant", s.handleMigrationGrant)
+			a.Post("/migration/grant/revoke", s.handleMigrationRevoke)
 			a.Post("/reboot", s.handleReboot)
 		})
 		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {

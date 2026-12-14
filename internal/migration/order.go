@@ -53,6 +53,13 @@ type Order struct {
 	// Cancels is, on a cancel order, the jti of the start order it withdraws.
 	Cancels string `json:"cancels,omitempty"`
 	Exp     int64  `json:"exp"`
+	// GrantRef is the rid of the migration request the owner allowed in the
+	// dashboard flow (grant.go), when the order follows one.
+	GrantRef string `json:"grantRef,omitempty"`
+	// Granted is set by THIS box, never by the order: the rid of the owner's
+	// grant that covered the order when it was stored. A granted order runs
+	// like one in auto mode (tools/migration-order.sh run-due reads it).
+	Granted string `json:"granted,omitempty"`
 }
 
 func reject(format string, a ...any) error {
@@ -73,6 +80,7 @@ func parseOrder(cl *identity.Claims) (*Order, error) {
 		NotBefore     *int64 `json:"notBefore"`
 		Deadline      *int64 `json:"deadline"`
 		Cancels       string `json:"cancels"`
+		GrantRef      string `json:"grantRef"`
 	}
 	if err := json.Unmarshal(cl.Payload, &c); err != nil {
 		return nil, reject("bad claims")
@@ -115,6 +123,10 @@ func parseOrder(cl *identity.Claims) (*Order, error) {
 	if *c.Deadline != 0 && *c.Deadline < *c.NotBefore {
 		return nil, reject("deadline before notBefore")
 	}
+	if c.GrantRef != "" && !ridRe.MatchString(c.GrantRef) {
+		return nil, reject("bad grantRef")
+	}
+	o.GrantRef = c.GrantRef
 	o.Reason, o.Target, o.TargetHostKey, o.StatusURL = c.Reason, c.Target, c.TargetHostKey, c.StatusURL
 	o.NotBefore, o.Deadline = *c.NotBefore, *c.Deadline
 	return o, nil

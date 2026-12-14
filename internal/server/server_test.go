@@ -120,6 +120,7 @@ var adminRoutes = []struct{ method, path string }{
 	{"POST", "/api/onboarding/skip"}, {"POST", "/api/backup"}, {"GET", "/api/backup/job"},
 	{"GET", "/api/support"}, {"POST", "/api/support"}, {"POST", "/api/support/report"}, {"POST", "/api/reboot"},
 	{"GET", "/api/migration"}, {"POST", "/api/migration/preflight"}, {"POST", "/api/migration/start"}, {"POST", "/api/migration/cancel"},
+	{"POST", "/api/migration/request"}, {"POST", "/api/migration/grant"}, {"POST", "/api/migration/grant/revoke"},
 }
 
 func TestAdminRoutesNeedAnAdmin(t *testing.T) {
@@ -186,11 +187,14 @@ func TestPublicRoutes(t *testing.T) {
 	if w := do(h, "POST", "/api/identity/push", `{"jwe":"x"}`, nil); w.Code != http.StatusBadRequest {
 		t.Fatalf("push garbage: %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), `"capabilities":["migration-order"],"providerMigration":"auto"`) {
+	if !strings.Contains(w.Body.String(), `"capabilities":["migration-order","migration-grant"],"providerMigration":"auto"`) {
 		t.Fatalf("health capabilities = %s", w.Body)
 	}
 	if w := do(h, "POST", "/api/migration-order/push", `{"jwe":"x"}`, nil); w.Code != http.StatusBadRequest {
 		t.Fatalf("order push garbage: %d", w.Code)
+	}
+	if w := do(h, "GET", "/api/migration-order/grant/x", "", nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("grant state, bad rid: %d %s", w.Code, w.Body)
 	}
 }
 

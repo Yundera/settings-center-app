@@ -211,6 +211,30 @@ export interface MigrationOrder {
   receivedAt: number
   startedAt?: number
   startedBy?: 'owner' | 'auto'
+  /** The rid of the owner's grant that covered this order: it runs on its own. */
+  granted?: string
+}
+
+/** A move the owner allowed when they asked for it (Allow page). Unix seconds. */
+export interface MigrationGrant {
+  rid: string
+  host: string
+  reason: MigrationReason
+  planName?: string
+  exp: number
+  grantedAt: number
+  grantedBy?: string
+  revokedAt?: number
+}
+
+/** POST /api/migration/request: a verified request, for the Allow page. */
+export interface MigrationRequestView {
+  rid: string
+  reason: MigrationReason
+  planName?: string
+  returnUrl: string
+  exp: number
+  granted: boolean
 }
 
 /** The mesh migrate.sh status.json. */
@@ -230,6 +254,7 @@ export interface MigrationView {
   order: MigrationOrder | null
   run: MigrationRun | null
   fingerprint?: string
+  grants?: MigrationGrant[]
 }
 
 export interface PreflightCheck {

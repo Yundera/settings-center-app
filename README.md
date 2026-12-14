@@ -24,7 +24,8 @@ mesh-console and auth-console. It replaced a Next.js/react-admin app (1.x) in 2.
 | **Yundera features** `/features` | Yundera Login, the support key, platform updates, automatic migrations — what each does and what turning it off costs; what cannot be switched off yet | Switch them (with lock-out guards); update channel; re-run onboarding |
 | **Support** `/support` | Whether Yundera support can sign in | Grant / revoke access; write to support with the log attached |
 | **All tools** `/tools` | What Maison, its backups, Kopia, auth-console, mesh-console and the Yundera dashboard are for, and when to go there | Links |
-| **Migration** `/migration` (in the nav only while an order is live; a banner on every page) | A migration order Yundera sent: why, the new machine and its key fingerprint, the deadline, the run step by step | Check the new machine from this box (`migrate.sh preflight`), start the move, stop a run |
+| **Migration** `/migration` (in the nav only while an order is live; a banner on every page) | A migration order Yundera sent: why, the new machine and its key fingerprint, the deadline, the run step by step | Check the new machine from this box (`migrate.sh preflight`), start the move, stop a run; withdraw a move allowed earlier |
+| **Allow** `/migration/allow?request=…` (never in the nav) | A move the owner asked for in the Yundera dashboard: why, the new plan, until when the OK is valid | Allow it once (a grant), then the browser goes back to the dashboard; the move then runs on its own |
 
 Page paths avoid the ones the AppShield gate answers itself (`/health`,
 `/login`, `/nhl-auth/*`, `/AppShield/*`, `/.well-known/*`): a page there never
@@ -59,11 +60,12 @@ browser ─► admin (AppShield gate) ─► admin-app :80
 
 | Route | Consumer | Notes |
 |---|---|---|
-| `GET /api/health` | pcs-orchestrator (`parseAdminHealth`, `pcs list-health-check`) | RAM snapshot, refreshed every 5 min; plus `capabilities` (`["migration-order"]`) and `providerMigration` (`auto`/`approve`, read from `.pcs.env`) |
+| `GET /api/health` | pcs-orchestrator (`parseAdminHealth`, `pcs list-health-check`) | RAM snapshot, refreshed every 5 min; plus `capabilities` (`["migration-order", "migration-grant"]`) and `providerMigration` (`auto`/`approve`, read from `.pcs.env`) |
 | `GET /api/perf` | `pcs perf` / `list-perf` | host sample every 5 min |
 | `GET /api/bench/{disk,network}` | `pcs perf` | lazy, 10-min cooldown |
 | `GET /api/identity/key`, `POST /api/identity/push` | the orchestrator's identity push (`doc/identity-push.md`) | the bundle authenticates itself |
-| `GET /api/migration-order/key`, `POST /api/migration-order/push` | the orchestrator's migration order (pcs-orchestrator `doc/provider-migration.md`) | the key is this box's migration **public** key; the order is a JWE like the identity push (one-time key from `/api/identity/key`), typ `pcs-migration-order+jwt`, aud `pcs-migration-order`. Answers `{state, mode, jti}`, state `started` \| `scheduled` \| `awaiting-approval` \| `cancelled` \| `superseded` \| `none`; a re-pushed jti gets its current state. Whether it runs without the owner is the box's `PROVIDER_MIGRATION`, never the order's |
+| `GET /api/migration-order/key`, `POST /api/migration-order/push` | the orchestrator's migration order (pcs-orchestrator `doc/provider-migration.md`) | the key is this box's migration **public** key; the order is a JWE like the identity push (one-time key from `/api/identity/key`), typ `pcs-migration-order+jwt`, aud `pcs-migration-order`. Answers `{state, mode, jti}`, state `started` \| `scheduled` \| `awaiting-approval` \| `cancelled` \| `superseded` \| `none`; a re-pushed jti gets its current state. Whether it runs without the owner is the box's `PROVIDER_MIGRATION`, never the order's, or an owner's grant covering the order's `grantRef` |
+| `GET /api/migration-order/grant/<rid>` | the orchestrator, before it allocates a target for a request the owner was sent to allow | `{state: "valid"\|"none"}`: a grant for that request, given on this box's own address, not revoked or expired. A grant comes from the Allow page, which verifies the request (typ `pcs-migration-request+jwt`, aud `pcs-migration-request`, plain JWS from the URL; `host` must be this box) |
 | `GET/POST /api/feedback/ingest` | Maison's "Send feedback" | bearer `FEEDBACK_TOKEN` |
 | `GET /api/onboarding/check` | Maison, on every page load (its managed `onboarding` setting) | bearer `ONBOARDING_CHECK_TOKEN`; `{"show","url"}` from RAM; **not** in the gate's ALLOWED_PATHS |
 

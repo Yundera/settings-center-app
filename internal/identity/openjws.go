@@ -39,8 +39,18 @@ func OpenJWS(ctx context.Context, jwe string, take func(string) *ecdh.PrivateKey
 	if err != nil {
 		return nil, reject("cannot decrypt")
 	}
+	return VerifyJWS(ctx, string(plain), issuer, keys, now, typ, aud)
+}
 
-	h, payload, signed, sig, err := splitJWS(string(plain))
+// VerifyJWS verifies a compact RS256 JWS that was not pushed encrypted: typ,
+// signature, iss, aud, exp and nbf. A migration request (internal/migration)
+// reaches the box in a URL, through the owner's browser: it is not secret,
+// only its signature matters.
+func VerifyJWS(ctx context.Context, compact string, issuer string, keys KeyLookup, now time.Time, typ, aud string) (*Claims, error) {
+	if compact == "" || len(compact) > maxJWE {
+		return nil, reject("signature: malformed JWS")
+	}
+	h, payload, signed, sig, err := splitJWS(compact)
 	if err != nil {
 		return nil, reject("signature: malformed JWS")
 	}

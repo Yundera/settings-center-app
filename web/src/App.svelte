@@ -5,6 +5,7 @@
   import Support from './pages/Support.svelte'
   import Tools from './pages/Tools.svelte'
   import Migration from './pages/Migration.svelte'
+  import MigrationAllow from './pages/MigrationAllow.svelte'
   import Onboarding from './onboarding/Onboarding.svelte'
   import { readReturnTarget } from './onboarding/returnTarget'
   import Card from './lib/Card.svelte'
@@ -25,6 +26,8 @@
     { path: '/tools', label: () => m.nav_tools(), component: Tools },
     // In the nav only while Yundera has sent a migration order (`hidden` below).
     { path: '/migration', label: () => m.nav_migration(), component: Migration },
+    // Never in the nav: the Yundera dashboard sends the owner here to allow a move.
+    { path: '/migration/allow', label: () => m.migration_allow_title(), component: MigrationAllow },
   ]
 
   // Every language this build ships, named in itself.
@@ -63,7 +66,7 @@
   // Migration page in the nav. Read once per load; the page itself follows a run.
   let migration = $state<MigrationView | null>(null)
   const migrationLive = $derived(!!migration && ['scheduled', 'awaiting-approval', 'started'].includes(migration.state))
-  const hidden = (p: string) => p === '/migration' && !migrationLive && path !== '/migration'
+  const hidden = (p: string) => p === '/migration/allow' || (p === '/migration' && !migrationLive && path !== '/migration')
 
   let dismissed = $state(false)
   const needsOnboarding = $derived(!dismissed && !!onboarding && wantsOnboarding(onboarding))
@@ -126,7 +129,7 @@
       <div class="row"><a class="button" href={me.links.maison}>{m.open_my_apps()}</a></div>
     </Card>
   {:else if me && onboarding !== undefined}
-    {#if migrationLive && migration && current.path !== '/migration'}
+    {#if migrationLive && migration && !current.path.startsWith('/migration')}
       <a class="migration-banner {migration.state}" href="/migration" onclick={(e) => go(e, '/migration')}>
         {migration.state === 'awaiting-approval' ? m.migration_banner_awaiting() : migration.state === 'started' ? m.migration_banner_started() : m.migration_banner_scheduled()}
       </a>

@@ -74,6 +74,19 @@
     }
   }
 
+  async function revoke(rid: string) {
+    busy = true
+    actionError = ''
+    try {
+      await api.post('/api/migration/grant/revoke', { rid })
+      await load()
+    } catch (e) {
+      actionError = errorText(e)
+    } finally {
+      busy = false
+    }
+  }
+
   const tone = (s: string) => (s === 'ok' || s === 'done' ? 'ok' : s === 'warn' ? 'warn' : s === 'fail' || s === 'failed' ? 'bad' : undefined)
 </script>
 
@@ -100,6 +113,7 @@
         </div>
         {#if view.state === 'scheduled'}
           <p>{o.notBefore > Date.now() / 1000 ? m.migration_scheduled_at({ when: at(o.notBefore) }) : m.migration_scheduled_tonight()}</p>
+          {#if o.granted}<p class="muted">{m.migration_granted_note()}</p>{/if}
         {:else if view.state === 'awaiting-approval'}
           <p>{m.migration_awaiting()}</p>
         {/if}
@@ -148,6 +162,31 @@
       {/if}
     </div>
   {/if}
+
+  {#if view.grants?.length}
+    <div class="grants">
+      <Card title={m.migration_grants_title()}>
+        <p class="muted">{m.migration_grants_intro()}</p>
+        <ul>
+          {#each view.grants as g (g.rid)}
+            {@const live = !g.revokedAt && g.exp > Date.now() / 1000}
+            <li>
+              <div>
+                <strong>{reasons[g.reason]?.() ?? g.reason}</strong>{#if g.planName} · {g.planName}{/if}
+                <div class="muted">{m.migration_grant_line({ on: at(g.grantedAt), end: at(g.exp) })}</div>
+              </div>
+              {#if live}
+                <button class="danger" onclick={() => revoke(g.rid)} disabled={busy}>{m.migration_grant_revoke()}</button>
+              {:else}
+                <Pill>{g.revokedAt ? m.migration_grant_revoked() : m.migration_grant_expired()}</Pill>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if actionError && !view.order}<p class="error">{actionError}</p>{/if}
+      </Card>
+    </div>
+  {/if}
 {/if}
 
 <Dialog open={confirmStart} title={m.migration_start_confirm()} onclose={() => (confirmStart = false)}>
@@ -189,6 +228,22 @@
     color: var(--warn-fg);
     padding: 0.55rem 0.75rem;
     border-radius: 10px;
+  }
+  .grants {
+    margin-top: 1rem;
+  }
+  .grants ul {
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.6rem;
+  }
+  .grants li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
   }
   .checks,
   .steps {

@@ -34,18 +34,23 @@ type Service struct {
 	// LogFile is migration-orders.json: every order received and what became
 	// of it, which also makes a re-pushed order idempotent.
 	LogFile string
-	Now     func() time.Time
+	// GrantFile is migration-grants.json: the owner's permissions for
+	// migration requests (grant.go).
+	GrantFile string
+	Now       func() time.Time
 
-	keyLimit, pushLimit *identity.Limiter
-	mu                  sync.Mutex // one order handled at a time
-	keyMu               sync.Mutex
-	key                 string
-	keyAt               time.Time
+	keyLimit, pushLimit, grantLimit *identity.Limiter
+	mu                              sync.Mutex // one order handled at a time
+	grantMu                         sync.Mutex // migration-grants.json
+	keyMu                           sync.Mutex
+	key                             string
+	keyAt                           time.Time
 }
 
 func New(s *Service) *Service {
 	s.keyLimit = identity.NewLimiter(30, time.Minute)
 	s.pushLimit = identity.NewLimiter(10, time.Minute)
+	s.grantLimit = identity.NewLimiter(30, time.Minute)
 	if s.Now == nil {
 		s.Now = time.Now
 	}
@@ -130,7 +135,9 @@ func (s *Service) State(st *Status, jti string) string {
 	case "cancelled":
 		return "cancelled"
 	}
-	if st.Mode == "approve" {
+	// A granted order runs like one in auto mode: the owner allowed it when
+	// they asked for it (grant.go).
+	if st.Mode == "approve" && st.Order.Granted == "" {
 		return "awaiting-approval"
 	}
 	return "scheduled"
@@ -138,19 +145,31 @@ func (s *Service) State(st *Status, jti string) string {
 
 // Start starts the stored order; by is "owner" or "auto".
 func (s *Service) Start(ctx context.Context, by string) error {
+	return s.start(ctx, by, "started-by-"+by)
+}
+
+func (s *Service) start(ctx context.Context, by, event string) error {
 	_, err := s.call(ctx, "start", by, nil)
 	if err == nil {
-		s.record(s.storedJti(ctx), "started-by-"+by)
+		s.record(s.storedJti(ctx), event)
 	}
 	return err
 }
 
-// Cancel withdraws the stored order and stops its run if one is going.
+// Cancel withdraws the stored order and stops its run if one is going. The
+// owner cancelling a granted order also revokes its grant: Yundera may not
+// order the same move again without a new Allow.
 func (s *Service) Cancel(ctx context.Context, by string) error {
-	jti := s.storedJti(ctx)
+	var jti, granted string
+	if st, err := s.Status(ctx); err == nil && st.Order != nil {
+		jti, granted = st.Order.Jti, st.Order.Granted
+	}
 	_, err := s.call(ctx, "cancel", "", nil)
 	if err == nil {
 		s.record(jti, "cancelled-by-"+by)
+		if by == "owner" && granted != "" && s.revoke(granted) == nil {
+			log.Printf("migration: permission %s revoked with the cancelled order", granted)
+		}
 	}
 	return err
 }
@@ -400,6 +419,9 @@ func (s *Service) HandlePush(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) applyStart(ctx context.Context, o *Order) (string, error) {
 	if !s.seen(o.Jti) {
+		if s.covers(o) {
+			o.Granted = o.GrantRef
+		}
 		stored, _ := json.Marshal(o)
 		if _, err := s.call(ctx, "store", "", stored); err != nil {
 			return "", err
@@ -415,7 +437,11 @@ func (s *Service) applyStart(ctx context.Context, o *Order) (string, error) {
 	// at the next nightly window. An order with a notice waits for the
 	// self-check's ensure-migration-order.sh, the window owners expect.
 	if state == "scheduled" && o.NotBefore <= s.Now().Unix() {
-		if err := s.Start(ctx, "auto"); err != nil {
+		event := "started-by-auto"
+		if st.Mode == "approve" {
+			event = "started-by-grant"
+		}
+		if err := s.start(ctx, "auto", event); err != nil {
 			return "", err
 		}
 		state = "started"
