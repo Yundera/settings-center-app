@@ -28,6 +28,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -81,10 +82,26 @@ func parseRequest(cl *identity.Claims) (*Request, error) {
 	if !planNameRe.MatchString(c.PlanName) {
 		return nil, reject("bad planName")
 	}
-	if len(c.ReturnURL) > 2048 || !urlRe.MatchString(c.ReturnURL) {
+	if !validReturnURL(c.ReturnURL) {
 		return nil, reject("bad returnUrl")
 	}
 	return &Request{Host: host, Rid: c.Rid, Reason: c.Reason, PlanName: c.PlanName, ReturnURL: c.ReturnURL, Exp: cl.Exp}, nil
+}
+
+// returnURLChars: printable ASCII but space, quotes and angle brackets, so the
+// URL is safe in an href.
+var returnURLChars = regexp.MustCompile(`^[!#-&(-;=?-~]+$`)
+
+// validReturnURL: where the Allow page sends the owner back — an https URL with
+// a host and no credentials, at most 2048 bytes. Unlike an order's status URL
+// it may carry a fragment: the dashboard routes on it
+// (…/dashboard/?planChange=return#/).
+func validReturnURL(s string) bool {
+	if len(s) > 2048 || !returnURLChars.MatchString(s) {
+		return false
+	}
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.Opaque == ""
 }
 
 // Grant is the owner's permission for one migration request.

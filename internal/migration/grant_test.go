@@ -247,3 +247,30 @@ func TestGrantsPruned(t *testing.T) {
 		t.Fatalf("grant file: %v", err)
 	}
 }
+
+func TestValidReturnURL(t *testing.T) {
+	for _, ok := range []string{
+		"https://app.nasselle.com/dashboard/?planChange=return#/",
+		"https://app.yundera.com/dashboard/",
+		"https://example.com:8443/a/b?x=1&y=2#frag",
+	} {
+		if !validReturnURL(ok) {
+			t.Errorf("refused %q", ok)
+		}
+	}
+	for _, bad := range []string{
+		"http://app.nasselle.com/dashboard/",
+		"https:///nohost",
+		"https://user:pw@app.nasselle.com/",
+		"javascript:alert(1)",
+		"https://app.nasselle.com/\"><script>",
+		"https://app.nasselle.com/ space",
+		"https://app.nasselle.com/'quote",
+		"//app.nasselle.com/",
+		"https://app.nasselle.com/" + strings.Repeat("a", 2048),
+	} {
+		if validReturnURL(bad) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
