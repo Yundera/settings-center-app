@@ -57,12 +57,7 @@ type Server struct {
 	backup    backup.Service
 	support   *support.Service
 
-	// skips are the onboarding's "Skip for now" times; onb the slide state
-	// Maison's check reads (onboarding.go). now is swapped by tests.
-	skips *onboarding.Skips
-	onb   onbCache
-	jobs  backupJobs
-	now   func() time.Time
+	jobs backupJobs
 
 	// featCache holds the last features read for the Overview, which polls;
 	// any feature write drops it.
@@ -89,12 +84,11 @@ func New(cfg config.Config, uiFS fs.FS, stop <-chan struct{}) http.Handler {
 	s := newServer(cfg, Options{Runner: run, Mailer: mail.SMTP{Addr: cfg.SMTPAddr, Domain: cfg.Domain}})
 	s.health.Start(stop)
 	s.metrics.Start(stop)
-	s.startOnboardingRefresh(stop)
 	return s.routes(uiFS)
 }
 
 func newServer(cfg config.Config, opt Options) *Server {
-	s := &Server{cfg: cfg, run: opt.Runner, mail: opt.Mailer, now: time.Now}
+	s := &Server{cfg: cfg, run: opt.Runner, mail: opt.Mailer}
 	s.authn = auth.Authenticator{Secret: []byte(cfg.AssertionSecret), Audience: cfg.AssertionAudience}
 	if cfg.AssertionSecret == "" && cfg.DevIdentity != "" && cfg.Env == "development" {
 		log.Printf("WARNING: DEV_IDENTITY=%q — every request is treated as that admin", cfg.DevIdentity)
@@ -109,7 +103,6 @@ func newServer(cfg config.Config, opt Options) *Server {
 	s.features = features.Service{Run: s.run, Paths: s.paths}
 	s.onboard = onboarding.Service{Run: s.run, Paths: s.paths}
 	s.backup = backup.Service{Run: s.run, Paths: s.paths}
-	s.skips = &onboarding.Skips{Path: filepath.Join(cfg.DataDir, "onboarding-skips.json"), Now: func() time.Time { return s.now() }}
 	s.support = &support.Service{Run: s.run, OperatorAPI: cfg.OperatorAPI}
 	s.identity = identity.NewReceiver(&identity.Receiver{
 		Keys:          identity.NewKeyStore(),
@@ -195,7 +188,6 @@ func (s *Server) routes(uiFS fs.FS) http.Handler {
 			a.Post("/onboarding/claim", s.handleOnboardingClaim)
 			a.Post("/onboarding/complete", s.handleOnboardingComplete)
 			a.Post("/onboarding/reset", s.handleOnboardingReset)
-			a.Post("/onboarding/skip", s.handleOnboardingSkip)
 			a.Post("/backup", s.handleBackup)
 			a.Get("/backup/job", s.handleBackupJob)
 			a.Get("/support", s.handleSupportGet)

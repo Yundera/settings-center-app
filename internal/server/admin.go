@@ -394,7 +394,6 @@ func (s *Server) handleFeaturesSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "feature_toggle_failed", features.Describe(err))
 		return
 	}
-	s.refreshOnboarding()
 	writeJSON(w, http.StatusOK, state)
 }
 
@@ -439,7 +438,6 @@ func (s *Server) handleOnboardingClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.dropFeatureCache()
-	s.refreshOnboarding()
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -448,7 +446,6 @@ func (s *Server) handleOnboardingComplete(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "host_action_failed", onboarding.Describe(err))
 		return
 	}
-	s.refreshOnboarding()
 	writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
 }
 
@@ -488,7 +485,6 @@ func (s *Server) handleOnboardingReset(w http.ResponseWriter, r *http.Request) {
 		out["warning"] = "sessions_not_revoked"
 	}
 	s.dropFeatureCache()
-	s.refreshOnboarding()
 	writeJSON(w, http.StatusOK, out)
 }
 

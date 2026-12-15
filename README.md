@@ -67,7 +67,7 @@ browser ─► admin (AppShield gate) ─► admin-app :80
 | `GET /api/migration-order/key`, `POST /api/migration-order/push` | the orchestrator's migration order (pcs-orchestrator `doc/provider-migration.md`) | the key is this box's migration **public** key; the order is a JWE like the identity push (one-time key from `/api/identity/key`), typ `pcs-migration-order+jwt`, aud `pcs-migration-order`. Answers `{state, mode, jti}`, state `started` \| `scheduled` \| `awaiting-approval` \| `cancelled` \| `superseded` \| `none`; a re-pushed jti gets its current state. Whether it runs without the owner is the box's `PROVIDER_MIGRATION`, never the order's, or an owner's grant covering the order's `grantRef` |
 | `GET /api/migration-order/grant/<rid>` | the orchestrator, before it allocates a target for a request the owner was sent to allow | `{state: "valid"\|"none"}`: a grant for that request, given on this box's own address, not revoked or expired. A grant comes from the Allow page, which verifies the request (typ `pcs-migration-request+jwt`, aud `pcs-migration-request`, plain JWS from the URL; `host` must be this box) |
 | `GET/POST /api/feedback/ingest` | Maison's "Send feedback" | bearer `FEEDBACK_TOKEN` |
-| `GET /api/onboarding/check` | Maison, on every page load (its managed `onboarding` setting) | bearer `ONBOARDING_CHECK_TOKEN`; `{"show","url"}` from RAM; **not** in the gate's ALLOWED_PATHS |
+| `GET /api/onboarding/check` | Maison, on every page load (its managed `onboarding` setting) | bearer `ONBOARDING_CHECK_TOKEN`; `{"show":false,"url"}` always, no host verb (kept for templates that still configure it); **not** in the gate's ALLOWED_PATHS |
 
 Their shapes are pinned by tests against responses captured from v1
 (`internal/*/testdata`), and the identity push against a JWE produced by the
@@ -83,8 +83,21 @@ template-root's `ensure-yundera-user-data.sh` runs it with `--network host` befo
 
 ### Onboarding
 
-One slide per topic, Back / Next / "Skip for now", then a closing card that
-marks it completed (`tools/onboarding.sh mark-completed`):
+One slide per topic, Back / Next / "Later", then a closing card that marks it
+completed (`tools/onboarding.sh mark-completed`). It opens **only on demand**,
+never because a slide is pending:
+
+| URL | Opens on |
+|---|---|
+| `/?onboarding=account` | the account slide (the link of Maison's local-account notification, raised by the mesh template) |
+| `/?onboarding=backup` | the backup slide |
+| `/?onboarding` | the first slide not done yet, else the closing card |
+
+The requested slide opens whether it is done or not. "Later" leaves without
+recording anything, like the closing card but without marking the onboarding
+completed: to the `?return=<URL>` target when there is one (only a URL on this
+same box, `web/src/onboarding/returnTarget.ts`), else to Maison. "Start setup
+again" (Yundera features) sends the owner to `/?onboarding=account`.
 
 | Slide | Done when | Acts through |
 |---|---|---|
@@ -100,13 +113,12 @@ characters, on stdin only. Every action but `status` outlasts an HTTP request
 a background job — one at a time, 409 `backup_busy` otherwise — whose result
 the UI polls on `GET /api/backup/job`.
 
-A skipped slide is stored in `${DATA_DIR}/onboarding-skips.json`
-(`{"<slide>": "<RFC3339>"}`) and becomes pending again 72 h later. While any
-slide is pending, `GET /api/onboarding/check` answers
-`{"show": true, "url": "https://admin-<domain>/"}` and Maison 303s the owner
-here with `?return=<its URL>`. The answer comes from a snapshot refreshed every
-minute and right after any onboarding, feature or backup change, so the check
-never runs a host verb inline; a `backup.sh` failure never turns it on.
+The owner lands on Maison, not here: `GET /api/onboarding/check` always answers
+`{"show": false, "url": "https://admin-<domain>/"}`, so a Maison still
+configured to ask never redirects. It answers without reading the host (no
+snapshot, no background refresh); the slides' state is read only when
+`GET /api/onboarding/status` asks. There is no skip store and no 72 h reminder
+any more: Maison's notifications are the reminder.
 
 ## Configuration
 

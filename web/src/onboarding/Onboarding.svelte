@@ -10,17 +10,17 @@
   // owner's first contact with their server, right after the Yundera sign-in,
   // and uses the same cloud background so the two read as one journey.
   //
-  // One slide per topic (slides/), Back / Next / "Skip for now", then a
-  // closing card that marks the onboarding completed. It opens on the first
-  // slide still pending; a skipped slide comes back 3 days later (the server
-  // keeps the times, internal/onboarding). Maison sends the owner here with
-  // ?return=<its URL> while a slide is pending; once settled they go straight
-  // back (returnTarget.ts).
+  // One slide per topic (slides/), Back / Next / "Later", then a closing card
+  // that marks the onboarding completed. It opens only on demand (App.svelte):
+  // ?onboarding=account|backup opens that slide, a bare ?onboarding the first
+  // slide not done yet. "Later" leaves without recording anything, back to
+  // ?return=<URL> when a link sent one (returnTarget.ts), else to Maison.
   let {
     me,
     status,
+    start = null,
     ondone,
-  }: { me: Me; status: OnboardingStatus; ondone: (s: OnboardingStatus) => void } = $props()
+  }: { me: Me; status: OnboardingStatus; start?: SlideId | null; ondone: (s: OnboardingStatus) => void } = $props()
 
   const localeNames: Record<string, string> = { en: 'English', fr: 'Français', ko: '한국어' }
   const returnTo = readReturnTarget()
@@ -30,19 +30,21 @@
   let current = $state<OnboardingStatus>({ ...status, slides: status.slides.map((s) => ({ ...s })) })
   // The closing card is one step past the last slide.
   const total = $derived(current.slides.length + 1)
-  // Open on the first pending slide; with none (only the closing card is
-  // left, e.g. the tab was closed right after the claim), on the closing card.
+  // Open on the slide asked for, done or not; without one, on the first slide
+  // not done yet, or on the closing card when every slide is done.
   // svelte-ignore state_referenced_locally
-  const firstPending = status.slides.findIndex((s) => s.state === 'pending')
+  const asked = start ? status.slides.findIndex((s) => s.id === start) : -1
   // svelte-ignore state_referenced_locally
-  let step = $state(firstPending >= 0 ? firstPending : status.slides.length)
+  const firstOpen = status.slides.findIndex((s) => s.state !== 'done')
+  // svelte-ignore state_referenced_locally
+  let step = $state(asked >= 0 ? asked : firstOpen >= 0 ? firstOpen : status.slides.length)
   let busy = $state(false)
 
   const slide = $derived<Slide | null>(step < current.slides.length ? current.slides[step] : null)
-  const skipped = $derived(current.slides.some((s) => s.state !== 'done'))
+  const open = $derived(current.slides.some((s) => s.state !== 'done'))
 
-  function mark(id: SlideId, state: Slide['state'], skippedAt?: string) {
-    current.slides = current.slides.map((s) => (s.id === id ? { ...s, state, skippedAt: skippedAt ?? s.skippedAt } : s))
+  function mark(id: SlideId, state: Slide['state']) {
+    current.slides = current.slides.map((s) => (s.id === id ? { ...s, state } : s))
   }
 
   function onclaimed(s: { claimed: boolean; completed: boolean; username: string }) {
@@ -65,26 +67,17 @@
     scrollTo(0, 0)
   }
 
-  async function skip() {
-    if (!slide) return
+  // "Later": leave as finish() does, without marking anything. Maison's
+  // notification stays until the step is done.
+  function later() {
     busy = true
-    try {
-      const r = await api.post<{ skippedAt: string }>('/api/onboarding/skip', { slide: slide.id })
-      mark(slide.id, 'skipped', r.skippedAt)
-    } catch {
-      // Not worth blocking on: the slide simply comes back sooner.
-      mark(slide.id, 'skipped')
-    } finally {
-      busy = false
-    }
-    next()
+    location.assign(returnTo ?? me.links.maison)
   }
 
-  // Backups unavailable: skip the slide so the gate lets the owner reach the
-  // Support page, then go there.
-  async function toSupport() {
-    await skip()
-    await finish('/support')
+  // Backups unavailable: leave for the Support page.
+  function toSupport() {
+    busy = true
+    location.assign('/support')
   }
 
   async function finish(to?: string) {
@@ -117,7 +110,7 @@
     <section class="panel">
       <ol class="steps" aria-label={m.onboarding_steps()}>
         {#each current.slides as sl, i (sl.id)}
-          <li class:active={step === i} class:done={sl.state === 'done'} class:skipped={sl.state === 'skipped'}>
+          <li class:active={step === i} class:done={sl.state === 'done'}>
             <span>{sl.state === 'done' ? '✓' : i + 1}</span><em>{label(sl.id)}</em>
           </li>
         {/each}
@@ -131,7 +124,7 @@
       {:else}
         <h1>{m.onboarding_done_title()}</h1>
         <p class="lead">{current.claimed ? m.onboarding_ready_body({ username: current.username }) : m.onboarding_done_body()}</p>
-        {#if skipped}<p class="later">{m.onboarding_done_skipped()}</p>{/if}
+        {#if open}<p class="later">{m.onboarding_done_open()}</p>{/if}
         <ul class="next">
           <li><strong>{m.onboarding_next_apps_title()}</strong> {m.onboarding_next_apps()}</li>
           <li><strong>{m.onboarding_next_here_title()}</strong> {m.onboarding_next_here()}</li>
@@ -153,10 +146,10 @@
           {#if slide.state === 'done'}
             <button type="button" class="primary" disabled={busy} onclick={next}>{m.onboarding_next()}</button>
           {:else}
-            <button type="button" class="link" disabled={busy} onclick={skip}>{m.onboarding_skip()}</button>
+            <button type="button" class="link" disabled={busy} onclick={later}>{m.onboarding_later()}</button>
           {/if}
         </nav>
-        {#if slide.state !== 'done'}<p class="skiphint">{m.onboarding_skip_hint()}</p>{/if}
+        {#if slide.state !== 'done'}<p class="skiphint">{m.onboarding_later_hint()}</p>{/if}
       {:else if step > 0}
         <nav class="nav"><button type="button" disabled={busy} onclick={() => (step--, scrollTo(0, 0))}>{m.onboarding_prev()}</button></nav>
       {/if}
@@ -263,10 +256,6 @@
   .steps li.done span {
     background: var(--ok-bg);
     color: var(--ok-fg);
-  }
-  .steps li.skipped span {
-    background: var(--warn-bg);
-    color: var(--warn-fg);
   }
   .steps em {
     font-style: normal;

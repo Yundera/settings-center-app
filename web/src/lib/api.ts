@@ -151,11 +151,10 @@ export interface Feature {
 
 export type SlideId = 'account' | 'backup'
 
-/** pending: wants the owner now; skipped: "Skip for now", back 3 days later. */
+/** pending: the box still needs something from the owner on this topic. */
 export interface Slide {
   id: SlideId
-  state: 'pending' | 'done' | 'skipped'
-  skippedAt?: string
+  state: 'pending' | 'done'
 }
 
 export type BackupState = 'needs-secret' | 'needs-recovery' | 'ready' | 'disabled' | 'unavailable'

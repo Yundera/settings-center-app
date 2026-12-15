@@ -15,47 +15,19 @@ import (
 // ---- onboarding state ----------------------------------------------------------
 //
 // The slides need two host answers: onboarding.sh status (claimed?) and
-// backup.sh status. Maison asks GET /api/onboarding/check on every page load,
-// so that route answers from RAM only: a snapshot refreshed every
-// onbRefreshEvery in the background and right after anything that can change
-// it (a claim, a feature switch, a backup action, a reset). The skip times are
-// applied at read time, so a reminder comes back on the minute it is due.
-//
-// The background tick only catches what changes outside this app (a support
-// reset, a nightly self-check moving the backup state), so it is slow on
-// purpose. Each reading starts two runner containers, and every container
-// lifecycle makes caddy-docker-proxy regenerate the box's whole config:
-// at one minute this kept a 3-vCPU box (yunderalabs, 2026-10-22) at load 8.
-
-const (
-	onbRefreshEvery = 15 * time.Minute
-	onbGatherLimit  = 2 * time.Minute
-	// onbCheckWait bounds the one check that finds no snapshot yet (just after
-	// a start): Maison gives up after ~1.5 s and serves its page anyway.
-	onbCheckWait = 1200 * time.Millisecond
-)
+// backup.sh status. They are read when the wizard or the Yundera features page
+// asks (GET /api/onboarding/status). Nothing is cached in the background: the
+// wizard only opens on demand (?onboarding[=account|backup]), and Maison's
+// check no longer sends anyone here.
 
 // onbFacts is one reading of the host.
 type onbFacts struct {
-	startedAt time.Time
-	status    onboarding.Status
-	backup    backup.Status
-	// backupErr: backup.sh itself failed (not a state it reported). The UI
-	// shows the slide as unavailable; the check does not redirect over it.
-	backupErr string
-}
-
-// onbCache is the snapshot plus the single refresh loop feeding it.
-type onbCache struct {
-	mu      sync.Mutex
-	facts   *onbFacts
-	running bool
-	again   bool
-	done    chan struct{}
+	status onboarding.Status
+	backup backup.Status
 }
 
 func (s *Server) gatherOnboarding(ctx context.Context) (*onbFacts, error) {
-	f := &onbFacts{startedAt: time.Now()}
+	f := &onbFacts{}
 	var wg sync.WaitGroup
 	var bErr error
 	wg.Add(1)
@@ -70,100 +42,19 @@ func (s *Server) gatherOnboarding(ctx context.Context) (*onbFacts, error) {
 	}
 	f.status = st
 	if bErr != nil {
+		// backup.sh itself failed (not a state it reported): the slide shows
+		// backups as unavailable and points to support.
+		log.Printf("onboarding: backup status failed: %s", backup.Describe(bErr))
 		f.backup = backup.Status{State: backup.Unavailable}
-		f.backupErr = backup.Describe(bErr)
 	}
 	return f, nil
 }
 
-// storeOnboarding keeps f unless a reading started later is already there.
-func (s *Server) storeOnboarding(f *onbFacts) {
-	s.onb.mu.Lock()
-	defer s.onb.mu.Unlock()
-	if s.onb.facts == nil || !f.startedAt.Before(s.onb.facts.startedAt) {
-		s.onb.facts = f
-	}
-}
-
-func (s *Server) cachedOnboarding() *onbFacts {
-	s.onb.mu.Lock()
-	defer s.onb.mu.Unlock()
-	return s.onb.facts
-}
-
-// patchBackup records a backup state a backup action just answered.
-func (s *Server) patchBackup(st backup.Status) {
-	s.onb.mu.Lock()
-	defer s.onb.mu.Unlock()
-	if s.onb.facts != nil {
-		f := *s.onb.facts
-		f.backup, f.backupErr = st, ""
-		s.onb.facts = &f
-	}
-}
-
-// refreshOnboarding starts a background reading, or asks the running one to
-// go round once more (its result may predate the change that triggered this
-// call). The channel closes when the loop has stored its last reading.
-func (s *Server) refreshOnboarding() <-chan struct{} {
-	s.onb.mu.Lock()
-	defer s.onb.mu.Unlock()
-	if s.onb.running {
-		s.onb.again = true
-		return s.onb.done
-	}
-	s.onb.running = true
-	done := make(chan struct{})
-	s.onb.done = done
-	go func() {
-		for {
-			ctx, cancel := context.WithTimeout(context.Background(), onbGatherLimit)
-			f, err := s.gatherOnboarding(ctx)
-			cancel()
-			if err != nil {
-				log.Printf("onboarding: refresh failed: %v", onboarding.Describe(err))
-			} else {
-				s.storeOnboarding(f)
-			}
-			s.onb.mu.Lock()
-			if s.onb.again {
-				s.onb.again = false
-				s.onb.mu.Unlock()
-				continue
-			}
-			s.onb.running = false
-			close(done)
-			s.onb.mu.Unlock()
-			return
-		}
-	}()
-	return done
-}
-
-func (s *Server) startOnboardingRefresh(stop <-chan struct{}) {
-	s.refreshOnboarding()
-	go func() {
-		t := time.NewTicker(onbRefreshEvery)
-		defer t.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-t.C:
-				s.refreshOnboarding()
-			}
-		}
-	}()
-}
-
-// slides applies the skip times to a reading. forCheck: a backup.sh failure
-// counts as settled, so a broken host verb never sends Maison's visitors here.
-func (s *Server) slides(f *onbFacts, forCheck bool) []onboarding.Slide {
-	done := map[string]bool{
+func slides(f *onbFacts) []onboarding.Slide {
+	return onboarding.Slides(map[string]bool{
 		onboarding.SlideAccount: f.status.Claimed,
-		onboarding.SlideBackup:  f.backup.Settled() || (forCheck && f.backupErr != ""),
-	}
-	return onboarding.Slides(done, s.skips.All(), s.now())
+		onboarding.SlideBackup:  f.backup.Settled(),
+	})
 }
 
 type backupView struct {
@@ -184,12 +75,11 @@ func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "host_action_failed", onboarding.Describe(err))
 		return
 	}
-	s.storeOnboarding(f)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"claimed":   f.status.Claimed,
 		"completed": f.status.Completed,
 		"username":  f.status.Username,
-		"slides":    s.slides(f, false),
+		"slides":    slides(f),
 		"backup":    viewBackup(f.backup),
 		"backupJob": s.backupJobView(),
 	})
@@ -200,6 +90,11 @@ func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) 
 // ONBOARDING_CHECK_TOKEN both containers receive. Contract: Maison
 // docs/config.md (onboarding). It is not one of the gate's ALLOWED_PATHS: from
 // the Internet it is behind the sign-in like every other /api route.
+//
+// The answer is always show:false: the owner lands on Maison and finishes
+// setup from its notifications, which link to ?onboarding=account|backup. The
+// route stays for boxes whose template still configures the check, and reads
+// nothing on the host.
 func (s *Server) handleOnboardingCheck(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if s.cfg.OnboardingCheckToken == "" {
@@ -210,38 +105,11 @@ func (s *Server) handleOnboardingCheck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
 		return
 	}
-	f := s.cachedOnboarding()
-	if f == nil {
-		select {
-		case <-s.refreshOnboarding():
-		case <-time.After(onbCheckWait):
-		}
-		f = s.cachedOnboarding()
-	}
-	url, show := "", false
+	url := ""
 	if d := s.domain(); d != "" {
 		url = "https://admin-" + d + "/"
-		show = f != nil && onboarding.AnyPending(s.slides(f, true))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"show": show, "url": url})
-}
-
-func (s *Server) handleOnboardingSkip(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Slide string `json:"slide"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	if !onboarding.IsSlide(body.Slide) {
-		writeError(w, http.StatusBadRequest, "unknown_slide", "body must include a known { slide }")
-		return
-	}
-	if err := s.skips.Skip(body.Slide); err != nil {
-		writeError(w, http.StatusInternalServerError, "skip_failed", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"slide": body.Slide, "skippedAt": s.skips.All()[body.Slide]})
+	writeJSON(w, http.StatusOK, map[string]any{"show": false, "url": url})
 }
 
 func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
@@ -281,7 +149,6 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, backup.Code(err), backup.Describe(err))
 			return
 		}
-		s.patchBackup(st)
 		writeJSON(w, http.StatusOK, viewBackup(st))
 		return
 	}
@@ -359,10 +226,6 @@ func (s *Server) startBackupJob(action, password string) (backupJob, bool) {
 			s.jobs.cur.Job, s.jobs.cur.Backup = "done", &v
 		}
 		s.jobs.mu.Unlock()
-		if err == nil {
-			s.patchBackup(st)
-		}
-		s.refreshOnboarding()
 	}()
 	return s.jobs.cur, true
 }

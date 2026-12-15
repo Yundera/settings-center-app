@@ -117,7 +117,7 @@ var adminRoutes = []struct{ method, path string }{
 	{"GET", "/api/selfcheck/schedule"}, {"POST", "/api/selfcheck/schedule"}, {"GET", "/api/update-channel"},
 	{"POST", "/api/update-channel"}, {"GET", "/api/features"}, {"POST", "/api/features"},
 	{"POST", "/api/onboarding/claim"}, {"POST", "/api/onboarding/complete"}, {"POST", "/api/onboarding/reset"},
-	{"POST", "/api/onboarding/skip"}, {"POST", "/api/backup"}, {"GET", "/api/backup/job"},
+	{"POST", "/api/backup"}, {"GET", "/api/backup/job"},
 	{"GET", "/api/support"}, {"POST", "/api/support"}, {"POST", "/api/support/report"}, {"POST", "/api/reboot"},
 	{"GET", "/api/migration"}, {"POST", "/api/migration/preflight"}, {"POST", "/api/migration/start"}, {"POST", "/api/migration/cancel"},
 	{"POST", "/api/migration/request"}, {"POST", "/api/migration/grant"}, {"POST", "/api/migration/grant/revoke"},
@@ -356,56 +356,28 @@ func check(t *testing.T, h http.Handler) checkAnswer {
 }
 
 func TestOnboardingCheck(t *testing.T) {
-	s, h, host, _ := fixture(t)
+	_, h, host, _ := fixture(t)
 	if w := do(h, "GET", "/api/onboarding/check", "", nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("no bearer: %d", w.Code)
 	}
 	if w := do(h, "GET", "/api/onboarding/check", "", map[string]string{"Authorization": "Bearer fb-token"}); w.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong bearer: %d", w.Code)
 	}
-	// A settled box (claimed, backups ready): nothing to show. The first call
-	// fills the cache itself.
-	if a := check(t, h); a.Show || a.URL != "https://admin-alice.nsl.sh/" {
-		t.Fatalf("settled = %+v", a)
+	// The wizard opens only on demand now: whatever the box's state, the check
+	// never sends Maison's visitors here, and it runs nothing on the host.
+	for _, st := range []struct{ onboarding, backup string }{
+		{`{"claimed":true,"completed":true,"username":"alice"}`, `{"enabled":true,"state":"ready","engine":"kopia","spaceId":"s1"}`},
+		{`{"claimed":true,"completed":true,"username":"alice"}`, `{"enabled":true,"state":"needs-secret","engine":"kopia","spaceId":"s1"}`},
+		{`{"claimed":false,"completed":false,"username":""}`, `{"enabled":true,"state":"needs-recovery","engine":"kopia","spaceId":"s1"}`},
+	} {
+		host.set("onboarding-status", st.onboarding)
+		host.set("backup-status", st.backup)
+		if a := check(t, h); a.Show || a.URL != "https://admin-alice.nsl.sh/" {
+			t.Fatalf("%s %s = %+v", st.onboarding, st.backup, a)
+		}
 	}
-	// Answered from RAM: further checks run nothing on the host.
-	before := len(host.named("onboarding-status"))
-	for range 5 {
-		check(t, h)
-	}
-	if n := len(host.named("onboarding-status")); n != before {
-		t.Fatalf("check ran onboarding.sh %d more times", n-before)
-	}
-
-	host.set("backup-status", `{"enabled":true,"state":"needs-secret","engine":"kopia","spaceId":"s1"}`)
-	<-s.refreshOnboarding()
-	if a := check(t, h); !a.Show {
-		t.Fatalf("needs-secret = %+v", a)
-	}
-	host.set("backup-status", `{"enabled":false,"state":"disabled","engine":"kopia","spaceId":"s1"}`)
-	<-s.refreshOnboarding()
-	if a := check(t, h); a.Show {
-		t.Fatalf("disabled = %+v", a)
-	}
-	host.set("onboarding-status", `{"claimed":false,"completed":false,"username":""}`)
-	<-s.refreshOnboarding()
-	if a := check(t, h); !a.Show {
-		t.Fatalf("unclaimed = %+v", a)
-	}
-
-	// backup.sh failing is no reason to send Maison's visitors here; the UI
-	// still shows the slide as unavailable.
-	host.set("onboarding-status", `{"claimed":true,"completed":true,"username":"alice"}`)
-	host.mu.Lock()
-	host.fail["backup-status"] = "ERROR: boom"
-	host.mu.Unlock()
-	<-s.refreshOnboarding()
-	if a := check(t, h); a.Show {
-		t.Fatalf("backup.sh failing = %+v", a)
-	}
-	w := do(h, "GET", "/api/onboarding/status", "", map[string]string{auth.HeaderAssertion: mint(t, []string{"admins"}, "oidc")})
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"backup":{"enabled":false,"state":"unavailable"}`) || !strings.Contains(w.Body.String(), `{"id":"backup","state":"pending"}`) {
-		t.Fatalf("status with backup.sh failing: %d %s", w.Code, w.Body)
+	if n := len(host.named("onboarding-status")) + len(host.named("backup-status")); n != 0 {
+		t.Fatalf("check ran %d host verbs", n)
 	}
 
 	s2, h2, _, _ := fixture(t)
@@ -415,71 +387,27 @@ func TestOnboardingCheck(t *testing.T) {
 	}
 }
 
-func TestOnboardingSkipAndReminder(t *testing.T) {
-	s, h, host, _ := fixture(t)
-	clock := time.Date(2026, 10, 16, 9, 0, 0, 0, time.UTC)
-	s.now = func() time.Time { return clock }
+func TestOnboardingStatus(t *testing.T) {
+	_, h, host, _ := fixture(t)
 	host.set("backup-status", `{"enabled":true,"state":"needs-recovery","engine":"kopia","spaceId":"s1"}`)
 	admin := map[string]string{auth.HeaderAssertion: mint(t, []string{"admins"}, "oidc"), CSRFHeader: "1"}
-
-	type status struct {
-		Slides []struct {
-			ID, State string
-			SkippedAt *time.Time
-		}
-		Backup struct{ State string }
+	w := do(h, "GET", "/api/onboarding/status", "", admin)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"slides":[{"id":"account","state":"done"},{"id":"backup","state":"pending"}]`) ||
+		!strings.Contains(w.Body.String(), `"backup":{"enabled":true,"state":"needs-recovery","engine":"kopia"}`) {
+		t.Fatalf("status: %d %s", w.Code, w.Body)
 	}
-	read := func() status {
-		t.Helper()
-		w := do(h, "GET", "/api/onboarding/status", "", admin)
-		var out status
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Slides) != 2 {
-			t.Fatalf("status: %d %s", w.Code, w.Body)
-		}
-		return out
-	}
-	st := read()
-	if st.Slides[0].ID != "account" || st.Slides[0].State != "done" || st.Slides[1].ID != "backup" || st.Slides[1].State != "pending" || st.Backup.State != "needs-recovery" {
-		t.Fatalf("before skip = %+v", st)
-	}
-	if !check(t, h).Show {
-		t.Fatal("pending backup slide not shown")
+	// "Later" records nothing: the skip route is gone.
+	if w := do(h, "POST", "/api/onboarding/skip", `{"slide":"backup"}`, admin); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("skip route still answers: %d %s", w.Code, w.Body)
 	}
 
-	if w := do(h, "POST", "/api/onboarding/skip", `{"slide":"nope"}`, admin); w.Code != http.StatusBadRequest {
-		t.Fatalf("unknown slide: %d", w.Code)
-	}
-	if w := do(h, "POST", "/api/onboarding/skip", `{"slide":"backup"}`, admin); w.Code != 200 {
-		t.Fatalf("skip: %d %s", w.Code, w.Body)
-	}
-	raw, err := os.ReadFile(filepath.Join(s.cfg.DataDir, "onboarding-skips.json"))
-	if err != nil || !strings.Contains(string(raw), `"backup": "2026-10-16T09:00:00Z"`) {
-		t.Fatalf("skip store = %s %v", raw, err)
-	}
-	st = read()
-	if st.Slides[1].State != "skipped" || st.Slides[1].SkippedAt == nil || !st.Slides[1].SkippedAt.Equal(clock) {
-		t.Fatalf("after skip = %+v", st.Slides[1])
-	}
-	if check(t, h).Show {
-		t.Fatal("skipped slide still shown")
-	}
-
-	clock = clock.Add(71 * time.Hour)
-	if check(t, h).Show {
-		t.Fatal("reminder came back before 72h")
-	}
-	clock = clock.Add(time.Hour)
-	if !check(t, h).Show {
-		t.Fatal("reminder not back after 72h")
-	}
-	if st := read(); st.Slides[1].State != "pending" || st.Slides[1].SkippedAt == nil {
-		t.Fatalf("after 72h = %+v", st.Slides[1])
-	}
-
-	// The skip store survives a restart.
-	s2 := newServer(s.cfg, Options{Runner: host, Mailer: &fakeMail{}})
-	if at, ok := s2.skips.All()["backup"]; !ok || !at.Equal(time.Date(2026, 10, 16, 9, 0, 0, 0, time.UTC)) {
-		t.Fatalf("reloaded skips = %v", s2.skips.All())
+	// backup.sh failing: the slide shows backups as unavailable.
+	host.mu.Lock()
+	host.fail["backup-status"] = "ERROR: boom"
+	host.mu.Unlock()
+	w = do(h, "GET", "/api/onboarding/status", "", admin)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"backup":{"enabled":false,"state":"unavailable"}`) || !strings.Contains(w.Body.String(), `{"id":"backup","state":"pending"}`) {
+		t.Fatalf("status with backup.sh failing: %d %s", w.Code, w.Body)
 	}
 }
 

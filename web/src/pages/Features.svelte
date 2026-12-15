@@ -237,7 +237,7 @@
     {#if resetDone}
       <p class="note">{m.rerun_done({ backup: resetDone.backup || '—' })}</p>
       {#if resetDone.warning}<p class="error">{m.rerun_sessions_warning()}</p>{/if}
-      <div class="row"><button class="primary" onclick={() => location.reload()}>{m.rerun_continue()}</button></div>
+      <div class="row"><button class="primary" onclick={() => location.assign('/?onboarding=account')}>{m.rerun_continue()}</button></div>
     {:else}
       <div class="row"><button class="danger" onclick={() => ((resetOpen = true), (resetWord = ''))}>{m.rerun_button()}</button></div>
     {/if}
