@@ -18,7 +18,10 @@
     onclaimed: (s: { claimed: boolean; completed: boolean; username: string }) => void
   } = $props()
 
-  let username = $state('')
+  // The owner name is fixed: the one the mesh template set up (LOCAL_ADMIN_USER,
+  // reported as the status' username before the claim), "admin" when it says none.
+  // Shown, not editable: one less decision, and every support answer can say "admin".
+  const username = $derived(status.username || 'admin')
   let password = $state('')
   let pwValid = $state(false)
   let busy = $state(false)
@@ -38,7 +41,7 @@
     .then((r) => (login = r.features.find((f) => f.id === 'yundera-login')?.enabled ?? null))
     .catch(() => (login = null))
 
-  const canSubmit = $derived(/^[a-z_][a-z0-9_-]{0,31}$/.test(username) && pwValid && !busy)
+  const canSubmit = $derived(pwValid && !busy)
 
   async function claim(e: SubmitEvent) {
     e.preventDefault()
@@ -90,7 +93,7 @@
   <form class="stack" onsubmit={claim}>
     <label class="field">
       {m.onboarding_username()}
-      <input bind:value={username} oninput={() => (username = username.toLowerCase())} autocomplete="username" autocapitalize="off" spellcheck="false" required />
+      <input value={username} autocomplete="username" disabled />
       <span class="hint">{m.onboarding_username_hint()}</span>
     </label>
     <PasswordField bind:value={password} bind:valid={pwValid} min={8} label={m.onboarding_password()} disabled={busy}>

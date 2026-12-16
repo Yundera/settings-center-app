@@ -1,17 +1,17 @@
 package onboarding
 
-// The onboarding is one slide per topic. A slide is done when the box no
-// longer needs anything from the owner on that topic. The wizard opens only on
-// demand (?onboarding[=account|backup]): Maison's notifications link there,
-// and the owner may leave it ("Later") at any slide; nothing is recorded.
+// The onboarding is one slide: the owner's local account. Backups start on a
+// password the host makes and are finished from Maison (its notification and
+// password dialog), so they have no slide any more. The page opens only on
+// demand (?onboarding): Maison's local-account notification links there, and
+// the owner may leave it ("Later"); nothing is recorded.
 
 const (
 	SlideAccount = "account" // done = the box is claimed (a local owner account exists)
-	SlideBackup  = "backup"  // done = backups ready, or switched off on purpose
 )
 
 // SlideIDs is the display order.
-var SlideIDs = []string{SlideAccount, SlideBackup}
+var SlideIDs = []string{SlideAccount}
 
 const (
 	StatePending = "pending"

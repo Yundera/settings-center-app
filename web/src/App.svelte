@@ -8,7 +8,7 @@
   import MigrationAllow from './pages/MigrationAllow.svelte'
   import Onboarding from './onboarding/Onboarding.svelte'
   import Card from './lib/Card.svelte'
-  import { api, type Me, type OnboardingStatus, type MigrationView, type SlideId } from './lib/api'
+  import { api, type Me, type OnboardingStatus, type MigrationView } from './lib/api'
   import { logout } from './lib/gate'
   import { errorText } from './lib/t'
   import { m } from './lib/paraglide/messages.js'
@@ -52,13 +52,12 @@
       }
     })
     .catch((e) => (meError = errorText(e)))
-  // The slides open only on demand: ?onboarding (first step not done yet,
-  // else the closing card) or ?onboarding=account|backup (that step, done or
-  // not). Maison's notifications link here; nothing opens them on its own.
-  // Finishing or leaving them dismisses them for this visit.
+  // The account page opens only on demand: ?onboarding (or the older
+  // ?onboarding=account|backup links, which all land on it). Maison's
+  // local-account notification links here; nothing opens it on its own.
+  // Finishing or leaving it dismisses it for this visit.
   const query = new URLSearchParams(location.search)
   const wantsOnboarding = query.has('onboarding')
-  const startSlide: SlideId | null = ((v) => (v === 'account' || v === 'backup' ? v : null))(query.get('onboarding'))
   // A migration order waiting or under way: a banner on every page, and the
   // Migration page in the nav. Read once per load; the page itself follows a run.
   let migration = $state<MigrationView | null>(null)
@@ -99,7 +98,7 @@
 </script>
 
 {#if me && needsOnboarding && onboarding}
-  <Onboarding {me} status={onboarding} start={startSlide} ondone={closeOnboarding} />
+  <Onboarding {me} status={onboarding} ondone={closeOnboarding} />
 {:else}
 <div class="brandbar" aria-hidden="true"></div>
 <header class="top">

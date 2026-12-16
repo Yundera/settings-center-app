@@ -53,7 +53,6 @@ func (s *Server) gatherOnboarding(ctx context.Context) (*onbFacts, error) {
 func slides(f *onbFacts) []onboarding.Slide {
 	return onboarding.Slides(map[string]bool{
 		onboarding.SlideAccount: f.status.Claimed,
-		onboarding.SlideBackup:  f.backup.Settled(),
 	})
 }
 

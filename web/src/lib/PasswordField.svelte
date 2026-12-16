@@ -3,9 +3,9 @@
   import { m } from './paraglide/messages.js'
 
   // A new password, the way a newcomer needs it: the rules shown up front and
-  // ticked as they are met, a strength meter, show/hide, a second entry to
-  // catch typos, and a Generate button for those who would rather not invent
-  // one. With requireSaved (the backup password, which nobody can recover for
+  // ticked as they are met, a strength meter, and, like a password manager,
+  // show / generate / copy icons in the field. A typed password gets a second
+  // entry to catch typos; a generated one needs none. With requireSaved (the backup password, which nobody can recover for
   // them) the owner must also tick "I saved this password" first.
   //
   // `valid` is an output: the parent binds it to enable its submit button.
@@ -33,11 +33,16 @@
   let shown = $state(false)
   let saved = $state(false)
   let copied = $state(false)
+  // The last generated value: while the field still holds it there is nothing to
+  // retype, so the second entry is hidden (as in a password manager).
+  let generated = $state('')
   const id = `pw-${Math.random().toString(36).slice(2, 9)}`
 
   const longEnough = $derived([...value].length >= min)
   const oneLine = $derived(!/[\r\n\0]/.test(value))
-  const matches = $derived(!confirm || (again !== '' && again === value))
+  const fromGenerator = $derived(value !== '' && value === generated)
+  const askAgain = $derived(confirm && !fromGenerator)
+  const matches = $derived(!askAgain || (again !== '' && again === value))
 
   // 0–4, rough on purpose: length counts most, mixing kinds of characters a bit.
   const strength = $derived.by(() => {
@@ -58,20 +63,31 @@
     valid = longEnough && oneLine && matches && (!requireSaved || saved)
   })
 
-  // Five groups of four from an alphabet without look-alikes (no 0/o, 1/l/i):
-  // ~99 bits, easy to read back and to copy by hand.
-  const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
-  function generate() {
-    const bytes = new Uint8Array(20)
-    const out: string[] = []
-    while (out.length < 20) {
-      crypto.getRandomValues(bytes)
-      for (const b of bytes) {
-        // Reject the top of the range so every character is equally likely.
-        if (b < 256 - (256 % ALPHABET.length) && out.length < 20) out.push(ALPHABET[b % ALPHABET.length])
-      }
+  // Bitwarden's default pattern: 14 characters of A–Z, a–z and 0–9 with at least
+  // one of each (~83 bits), no symbols (awkward on AZERTY and phone keyboards) and
+  // no separators. Unbiased: bytes past the last full multiple are rejected.
+  const SETS = ['ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz', '0123456789']
+  const ALPHABET = SETS.join('')
+  const LENGTH = 14
+  function randomBelow(n: number): number {
+    const buf = new Uint8Array(1)
+    const limit = 256 - (256 % n)
+    for (;;) {
+      crypto.getRandomValues(buf)
+      if (buf[0] < limit) return buf[0] % n
     }
-    value = out.join('').match(/.{4}/g)!.join('-')
+  }
+  const pick = (chars: string) => chars[randomBelow(chars.length)]
+  function generate() {
+    const out = SETS.map(pick)
+    while (out.length < LENGTH) out.push(pick(ALPHABET))
+    // Shuffle so the guaranteed characters are not always first (Fisher–Yates).
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = randomBelow(i + 1)
+      ;[out[i], out[j]] = [out[j], out[i]]
+    }
+    value = out.join('')
+    generated = value
     again = value
     shown = true
     saved = false
@@ -103,22 +119,39 @@
       {disabled}
       required
     />
-    <button type="button" class="link" onclick={() => (shown = !shown)} aria-pressed={shown}>{shown ? m.password_hide() : m.password_show()}</button>
+    <div class="icons">
+      <button type="button" class="icon" onclick={() => (shown = !shown)} aria-pressed={shown} title={shown ? m.password_hide() : m.password_show()} aria-label={shown ? m.password_hide() : m.password_show()} {disabled}>
+        {#if shown}
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.6 10.6 0 0 1 12 5c5 0 9 4.5 10 7a12.6 12.6 0 0 1-3.2 4.3M6.6 6.6A12.4 12.4 0 0 0 2 12c1 2.5 5 7 10 7a10 10 0 0 0 5.4-1.6" /></svg>
+        {:else}
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12c1-2.5 5-7 10-7s9 4.5 10 7c-1 2.5-5 7-10 7S3 14.5 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+        {/if}
+      </button>
+      <button type="button" class="icon" onclick={generate} title={m.password_generate()} aria-label={m.password_generate()} {disabled}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" /></svg>
+      </button>
+      {#if value}
+        <button type="button" class="icon" onclick={copy} title={copied ? m.copied() : m.copy()} aria-label={copied ? m.copied() : m.copy()} {disabled}>
+          {#if copied}
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>
+          {:else}
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
+          {/if}
+        </button>
+      {/if}
+    </div>
   </div>
-  <div class="tools">
-    <button type="button" class="link" onclick={generate} {disabled}>{m.password_generate()}</button>
-    {#if value && shown}<button type="button" class="link" onclick={copy}>{copied ? m.copied() : m.copy()}</button>{/if}
-  </div>
+  <p class="hint">{m.password_generator_hint()}</p>
 
   <div class="meter" aria-hidden="true"><span class="s{strength}" style:width={`${strength * 25}%`}></span></div>
   <p class="hint">{m.password_strength({ level: strengthLabel })}</p>
 
   <ul class="rules">
     <li class:met={longEnough}>{m.password_rule_length({ min })}</li>
-    {#if confirm}<li class:met={matches}>{m.password_rule_match()}</li>{/if}
+    {#if askAgain}<li class:met={matches}>{m.password_rule_match()}</li>{/if}
   </ul>
 
-  {#if confirm}
+  {#if askAgain}
     <label class="field">
       {m.password_again()}
       <input type={shown ? 'text' : 'password'} bind:value={again} autocomplete="new-password" autocapitalize="off" spellcheck="false" {disabled} required />
@@ -148,10 +181,43 @@
     flex: 1;
     min-width: 0;
   }
-  .tools {
+  .entry {
+    position: relative;
+  }
+  .entry input {
+    padding-right: 6.5rem;
+    font-family: var(--font-mono, ui-monospace, monospace);
+  }
+  .icons {
+    position: absolute;
+    right: 0.35rem;
+    top: 50%;
+    transform: translateY(-50%);
     display: flex;
-    gap: 1rem;
-    font-size: 0.85rem;
+    gap: 0.15rem;
+  }
+  .icon {
+    width: 2rem;
+    height: 2rem;
+    padding: 0.35rem;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .icon:hover:not(:disabled) {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+  .icon svg {
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .meter {
     height: 6px;

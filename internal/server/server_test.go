@@ -392,7 +392,7 @@ func TestOnboardingStatus(t *testing.T) {
 	host.set("backup-status", `{"enabled":true,"state":"needs-recovery","engine":"kopia","spaceId":"s1"}`)
 	admin := map[string]string{auth.HeaderAssertion: mint(t, []string{"admins"}, "oidc"), CSRFHeader: "1"}
 	w := do(h, "GET", "/api/onboarding/status", "", admin)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"slides":[{"id":"account","state":"done"},{"id":"backup","state":"pending"}]`) ||
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"slides":[{"id":"account","state":"done"}]`) ||
 		!strings.Contains(w.Body.String(), `"backup":{"enabled":true,"state":"needs-recovery","engine":"kopia"}`) {
 		t.Fatalf("status: %d %s", w.Code, w.Body)
 	}
@@ -406,7 +406,7 @@ func TestOnboardingStatus(t *testing.T) {
 	host.fail["backup-status"] = "ERROR: boom"
 	host.mu.Unlock()
 	w = do(h, "GET", "/api/onboarding/status", "", admin)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"backup":{"enabled":false,"state":"unavailable"}`) || !strings.Contains(w.Body.String(), `{"id":"backup","state":"pending"}`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"backup":{"enabled":false,"state":"unavailable"}`) || strings.Contains(w.Body.String(), `{"id":"backup"`) {
 		t.Fatalf("status with backup.sh failing: %d %s", w.Code, w.Body)
 	}
 }

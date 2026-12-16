@@ -83,27 +83,28 @@ template-root's `ensure-yundera-user-data.sh` runs it with `--network host` befo
 
 ### Onboarding
 
-One slide per topic, Back / Next / "Later", then a closing card that marks it
-completed (`tools/onboarding.sh mark-completed`). It opens **only on demand**,
-never because a slide is pending:
+One page: the owner's local account. Backups have no slide any more: the host
+mints their initial password on empty storage, and Maison raises the
+"change the initial password" notification and offers its own password dialog.
+The page opens **only on demand**, never because the account is missing:
 
-| URL | Opens on |
+| URL | Opens |
 |---|---|
-| `/?onboarding=account` | the account slide (the link of Maison's local-account notification, raised by the mesh template) |
-| `/?onboarding=backup` | the backup slide |
-| `/?onboarding` | the first slide not done yet, else the closing card |
+| `/?onboarding=account` | the account page (the link of Maison's local-account notification, raised by the mesh template) |
+| `/?onboarding` (any value) | the same page; older `?onboarding=backup` links land here too |
 
-The requested slide opens whether it is done or not. "Later" leaves without
-recording anything, like the closing card but without marking the onboarding
-completed: to the `?return=<URL>` target when there is one (only a URL on this
-same box, `web/src/onboarding/returnTarget.ts`), else to Maison. "Start setup
-again" (Yundera features) sends the owner to `/?onboarding=account`.
+"Later" leaves without recording anything: to the `?return=<URL>` target when
+there is one (only a URL on this same box, `web/src/onboarding/returnTarget.ts`),
+else to Maison. Once the account exists, the button marks the onboarding
+completed (`tools/onboarding.sh mark-completed`) and leaves the same way.
+"Start setup again" (Yundera features) sends the owner to `/?onboarding=account`.
 
 | Slide | Done when | Acts through |
 |---|---|---|
-| `account` | the box is claimed (a local owner account exists) | `onboarding.sh run`; Yundera Login via `POST /api/features`, switched off only after the claim |
-| `backup` | `backup.sh status` reports `ready` or `disabled` | `POST /api/backup` → `backup.sh status\|enable\|disable\|init\|recover\|reset --confirm` |
+| `account` | the box is claimed (a local owner account exists) | `onboarding.sh run`; the username is the template's `LOCAL_ADMIN_USER` (`admin` by default), shown and not editable; Yundera Login via `POST /api/features`, switched off only after the claim |
 
+`POST /api/backup` (`backup.sh status|enable|disable|init|recover|reset --confirm`)
+stays for support and scripts; no page of this app calls it any more.
 Backup states: `needs-secret` (empty space, choose a password → `init`),
 `needs-recovery` (old backups found → `recover` with the old password, or
 `reset` to wipe the space and choose a new one), `ready`, `disabled`,

@@ -149,7 +149,7 @@ export interface Feature {
   error?: string
 }
 
-export type SlideId = 'account' | 'backup'
+export type SlideId = 'account'
 
 /** pending: the box still needs something from the owner on this topic. */
 export interface Slide {
